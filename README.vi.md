@@ -60,9 +60,16 @@ Mở Claude Code trong thư mục repo cần review, rồi:
 ```
 /cross-review 123
 /cross-review https://github.com/org/repo/pull/123 tập trung vào xử lý lỗi mạng
+/cross-review https://github.com/org/api/pull/874 https://github.com/org/web/pull/91
 ```
 
-Review chạy nền khoảng 10–40 phút tuỳ độ lớn PR. Kết quả trung gian nằm ở `$TMPDIR/cross-review-<số PR>/`.
+Các PR liên quan (vd PR backend và PR frontend dùng API đó) review chung được trong 1 lượt: mọi model đọc mọi
+PR, soi chỗ nối giữa chúng (field trả về, phân trang, mã lỗi, thứ tự deploy), ra 1 danh sách lỗi chung, mỗi
+`file:line` có tên repo phía trước. Mở Claude Code ở repo của PR đầu; repo của PR khác được tìm trong các
+thư mục ngang hàng theo remote `origin`, hoặc đặt `CROSS_REVIEW_REPOS="org/web=/đường/dẫn/web"`.
+
+Review chạy nền khoảng 10–40 phút tuỳ độ lớn PR. Kết quả trung gian nằm ở `$TMPDIR/cross-review-<số PR>/`
+(nhiều PR: `cross-review-<N1>-<N2>/`, mỗi PR một thư mục con).
 Plugin không đăng gì lên GitHub.
 
 Nếu mô tả PR có mã Jira và phiên Claude Code có Atlassian MCP, ticket được đọc thêm làm ngữ cảnh.

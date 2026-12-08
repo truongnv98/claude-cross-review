@@ -1,4 +1,4 @@
-Dưới đây là danh sách lỗi đã gộp (I1..In) của PR #{{N}} "{{TITLE}}" và kết quả recheck của {{NMODELS}} model: {{MODELS}}.
+Dưới đây là danh sách lỗi đã gộp (I1..In) của {{PR_LABEL}} và kết quả recheck của {{NMODELS}} model: {{MODELS}}.
 Không cần đọc code. In 2 phần, không thêm lỗi, không tự phán ai đúng.
 
 ## Bảng kết luận

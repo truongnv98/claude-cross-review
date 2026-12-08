@@ -63,10 +63,17 @@ Open Claude Code in the repository you want to review, then:
 ```
 /cross-review 123
 /cross-review https://github.com/org/repo/pull/123 focus on network error handling
+/cross-review https://github.com/org/api/pull/874 https://github.com/org/web/pull/91
 ```
 
+Related PRs (e.g. a backend PR and the frontend PR that uses it) can be reviewed together in one run: every
+model reads all PRs, checks where they meet (response fields, pagination, error codes, deploy order), and
+you get one merged list where each `file:line` is prefixed with its repo. Open Claude Code in the repo of
+the first PR; the other repos are found among sibling folders by their `origin` remote, or set
+`CROSS_REVIEW_REPOS="org/web=/path/to/web"`.
+
 The review runs in the background, about 10–40 minutes depending on the PR size. Intermediate files are
-in `$TMPDIR/cross-review-<PR number>/`. The plugin never posts anything to GitHub.
+in `$TMPDIR/cross-review-<PR number>/` (several PRs: `cross-review-<N1>-<N2>/`, one subfolder per PR). The plugin never posts anything to GitHub.
 
 If the PR description mentions a Jira key and your Claude Code session has the Atlassian MCP, the ticket
 is read as extra context.

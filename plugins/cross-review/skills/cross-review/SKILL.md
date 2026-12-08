@@ -1,7 +1,7 @@
 ---
 name: cross-review
 description: Review PR bằng 3 model — Claude, Codex, Gemini (agy) — review độc lập, gộp có ghi ai tìm, cùng recheck toàn bộ, tranh luận khi khác kết luận, rồi tổng hợp issue / root cause / solution. Dùng khi user gõ /cross-review, hoặc nói "review chéo", "cross review", "3 con review", "Claude + Codex review PR".
-argument-hint: <số PR hoặc URL> [ghi chú trọng tâm]
+argument-hint: <số PR hoặc URL> [URL PR liên quan …] [ghi chú trọng tâm]
 ---
 
 # cross-review
@@ -11,6 +11,8 @@ Codex (`codex exec`), Gemini (`agy`, mặc định `gemini-4-neon-medium`):
 
 0. Kiểm tra đăng nhập (không tốn token): model nào chưa đăng nhập thì bỏ.
    PR đã merge thì diff lấy theo merge commit; PR không có thay đổi → script báo lỗi.
+   Nhiều PR liên quan (vd backend + frontend) → review CHUNG 1 lượt: mọi model đọc mọi PR, soi thêm chỗ nối
+   giữa các PR, ra 1 danh sách lỗi chung, mỗi `file:line` có tên repo phía trước.
 1. Các model review độc lập, song song (ID lỗi: Claude C*, Codex X*, Gemini G*).
 2. Gộp các danh sách thành 1 (I1..In), ghi rõ ai tìm.
 3. Các model recheck toàn bộ danh sách gộp: ĐÚNG / SAI / MỘT PHẦN + bằng chứng.
@@ -34,7 +36,9 @@ riêng, email Claude bắt buộc: mặc định ở đầu `review.sh`, ghi đ�
 User muốn model khác cho lần chạy này → thêm biến trước lệnh, vd `GEMINI_MODEL=<tên>` (`agy models` để xem tên).
 
 `review.sh` nằm cùng thư mục với file SKILL.md này ("Base directory for this skill" khi skill được nạp).
-Bên dưới gọi thư mục đó là `<SKILL_DIR>`. Chạy lệnh từ thư mục git của repo cần review.
+Bên dưới gọi thư mục đó là `<SKILL_DIR>`. Chạy lệnh từ thư mục git của repo cần review (nhiều PR: repo
+của PR đầu). Repo của các PR khác script tự tìm ở thư mục ngang hàng theo remote `origin`; không thấy thì
+script báo lỗi, khi đó hỏi user đường dẫn rồi chạy lại với `CROSS_REVIEW_REPOS="owner/repo=/đường/dẫn"`.
 
 ## Việc của em
 
@@ -59,7 +63,8 @@ Model Codex / Claude mặc định không kiểm được miễn phí: nếu l�
 không tồn tại / không có quyền", sửa `CODEX_MODEL` / `CLAUDE_MODEL` trong file cấu hình theo model user có.
 
 **Bước A0 — Jira (chỉ khi mô tả PR nhắc tới ticket và phiên này có Atlassian MCP).** Script tự lấy
-mô tả, commit, comment của PR; riêng Jira phải do em đọc (phiên headless không có MCP):
+mô tả, commit, comment của PR; riêng Jira phải do em đọc (phiên headless không có MCP). Nhiều PR → chạy lệnh
+dưới cho từng PR (`gh pr view <URL>`), gộp mã của mọi PR:
 
 ```bash
 gh pr view <PR> --json body -q .body | grep -oE 'atlassian\.net/browse/[A-Z][A-Z0-9]+-[0-9]+|\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b' | sort -u
@@ -67,16 +72,21 @@ gh pr view <PR> --json body -q .body | grep -oE 'atlassian\.net/browse/[A-Z][A-Z
 
 - Không ra gì, hoặc phiên không có Atlassian MCP → bỏ qua A0, không truyền tham số thứ 3.
 - Có mã → đọc bằng Atlassian MCP (`getJiraIssue`), ghi ngắn gọn (summary, mô tả yêu cầu,
-  acceptance criteria; bỏ log/ảnh/meta) vào `${TMPDIR:-/tmp}/cross-review-<N>-jira.md`.
+  acceptance criteria; bỏ log/ảnh/meta) vào `${TMPDIR:-/tmp}/cross-review-<N>-jira.md`
+  (nhiều PR: `cross-review-<N1>-<N2>-jira.md`, 1 file chung).
   Nhiều ticket thì ghi chung 1 file, mỗi ticket 1 mục. Mã trần không tìm thấy (vd `UTF-8`) → bỏ qua
   mã đó; link Jira đọc lỗi → báo user, không chạy tiếp.
 
 **Bước A** — chạy nền (Bash `run_in_background: true`, timeout 3600000), trả lời user
-1 dòng "Đang review PR #N", rồi **kết thúc lượt**. Không đọc diff, không review:
+1 dòng "Đang review PR #N" (nhiều PR: "Đang review chung PR #N1, #N2"), rồi **kết thúc lượt**. Không đọc diff, không review:
 
 ```bash
 bash "<SKILL_DIR>/review.sh" <PR> "<ghi chú trọng tâm, có thể bỏ trống>" [file jira từ A0]
+# nhiều PR liên quan: gom mọi URL vào tham số 1, cách nhau dấu cách
+bash "<SKILL_DIR>/review.sh" "<URL PR 1> <URL PR 2>" "<ghi chú trọng tâm>" [file jira từ A0]
 ```
+
+Nhiều PR thì luôn chạy 1 lệnh như trên, không chạy mỗi PR một lượt riêng.
 
 **Bước B** — khi lệnh xong (harness tự đánh thức):
 
@@ -105,6 +115,9 @@ Trả lời user bằng ngôn ngữ user đang dùng trong cuộc trò chuyện 
 dưới (Issue, ĐÚNG/SAI, Tìm bởi…) cũng dịch theo ngôn ngữ đó:
 
 Câu đầu: merge được / cần sửa trước khi merge, đếm theo mức. Model nào bị bỏ thì nói 1 dòng (lý do).
+Nhiều PR: câu đầu kết luận và đếm theo TỪNG PR (vd "#874 cần sửa: 2 blocker…; #91 cần sửa: 2 major…");
+tiêu đề mỗi lỗi bắt đầu bằng tên repo (`[mức] repo: <tiêu đề>`); lỗi chạm nhiều repo ghi `repo1 + repo2`,
+"Sửa ở" nói rõ repo nào. Cuối báo cáo thêm 1 dòng thứ tự deploy nếu PR này phụ thuộc PR kia.
 Rồi blocker → major → minor, mỗi lỗi:
 
 ```
