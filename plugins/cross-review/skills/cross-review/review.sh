@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Review PR bằng 3 model: Claude công ty, Codex, Gemini (agy). Script chỉ điều phối CLI headless.
+# Review PR bằng 3 model: Claude, Codex, Gemini (agy). Script chỉ điều phối CLI headless.
 #   B0  Lấy diff, file ở PR head, ngữ cảnh PR; kiểm đăng nhập 3 model (không tốn token)
 #   B1  Các model review độc lập, song song                → claude.md, codex.md, gemini.md
 #   B2  1 lần gọi rẻ, không tool: gộp + ghi ai tìm         → merged.md (I1..In)
@@ -23,8 +23,15 @@ CONFIG_FILE="${CROSS_REVIEW_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/cross-revi
 # App Claude Code tự đặt CLAUDE_EFFORT cho phiên của nó: bỏ, không lẫn vào effort của skill.
 # Đổi cho 1 lần chạy: CROSS_REVIEW_CLAUDE_EFFORT=high.
 unset CLAUDE_EFFORT
+# Biến đặt trước lệnh (chỉ cho lần chạy này) thắng file cấu hình: nhớ lại trước khi source, trả lại sau.
+CONFIG_KEYS="CROSS_REVIEW_MODELS CROSS_REVIEW_REPOS CLAUDE_HOME CLAUDE_EXPECT_EMAIL CLAUDE_MODEL MERGE_MODEL MERGE_EFFORT
+  CODEX_MODEL CODEX_EFFORT GEMINI_MODEL REVIEW_TIMEOUT MERGE_TIMEOUT CHECK_TIMEOUT DEBATE_TIMEOUT"
+ENV_KEYS=(); ENV_VALS=()
+for k in $CONFIG_KEYS; do if [[ -n "${!k+x}" ]]; then ENV_KEYS+=("$k"); ENV_VALS+=("${!k}"); fi; done
+# --setup làm lại từ đầu: không đọc cấu hình cũ.
 # shellcheck disable=SC1090
-[[ -f "$CONFIG_FILE" ]] && source "$CONFIG_FILE"
+if [[ "${1:-}" != "--setup" && -f "$CONFIG_FILE" ]]; then source "$CONFIG_FILE"; fi
+for i in ${ENV_KEYS[@]+"${!ENV_KEYS[@]}"}; do printf -v "${ENV_KEYS[$i]}" '%s' "${ENV_VALS[$i]}"; done
 CLAUDE_HOME="${CLAUDE_HOME:-}"                     # thư mục cấu hình Claude riêng (CLAUDE_CONFIG_DIR); trống = mặc định
 CLAUDE_EXPECT_EMAIL="${CLAUDE_EXPECT_EMAIL:-}"     # có giá trị → Claude phải đăng nhập đúng email này
 CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"; CLAUDE_EFFORT="${CROSS_REVIEW_CLAUDE_EFFORT:-${CLAUDE_EFFORT:-medium}}"   # B1, B3, B4
@@ -74,61 +81,53 @@ claude_check() {
   else CLAUDE_STATE=out; CLAUDE_INFO="chưa đăng nhập"; fi
 }
 # ---- --setup: kiểm tra máy (không tốn token) + in cấu hình đề xuất; coordinator hỏi user rồi --write-config ----
+# Làm lại từ đầu, không đọc cấu hình cũ. In tiếng Anh: coordinator dịch sang ngôn ngữ của user.
 if [[ "${1:-}" == "--setup" ]]; then
-  ok() { echo "OK   $*"; }; no() { echo "THIẾU $*"; }; unsure() { echo "CHƯA_RÕ $*"; }
-  command -v jq >/dev/null || { no "jq (cần để kiểm tra tiếp: brew install jq)"; exit 0; }
-  echo "CONFIG_FILE=$CONFIG_FILE ($([[ -f "$CONFIG_FILE" ]] && echo "đã có" || echo "chưa có"))"
-  [[ -f "$CONFIG_FILE" ]] && grep -E '^[A-Z_]+=' "$CONFIG_FILE" | sed 's/^/  cũ: /'
-  for t in git gh jq perl timeout; do command -v "$t" >/dev/null && ok "$t" || no "$t"; done
-  gh auth status >/dev/null 2>&1 && ok "gh đã đăng nhập" || no "gh chưa đăng nhập (gh auth login)"
+  STEP="setup"
+  ok() { echo "OK      $*"; }; no() { echo "MISSING $*"; }
+  command -v jq >/dev/null || { no "jq (needed for the other checks: brew install jq)"; exit 0; }
+  for t in git gh jq perl timeout; do if command -v "$t" >/dev/null; then ok "$t"; else no "$t"; fi; done
+  if gh auth status >/dev/null 2>&1; then ok "gh logged in"; else no "gh not logged in (gh auth login)"; fi
   USABLE=()
   if command -v claude >/dev/null; then
     claude_check "$CLAUDE_HOME" "$CLAUDE_EXPECT_EMAIL"
-    W="${CLAUDE_HOME:+ (CLAUDE_HOME=$CLAUDE_HOME)}"
     case "$CLAUDE_STATE" in
       ok) ok "claude: $CLAUDE_INFO"; USABLE+=(claude) ;;
-      unknown) unsure "claude $CLAUDE_INFO$W" ;;
-      *) no "claude $CLAUDE_INFO$W" ;;
+      unknown) echo "UNKNOWN claude: $CLAUDE_INFO" ;;
+      *) no "claude: $CLAUDE_INFO" ;;
     esac
-    # Có CLAUDE_HOME → báo thêm tài khoản mặc định để user chọn đổi
-    if [[ -n "$CLAUDE_HOME" ]]; then claude_check ""; echo "INFO claude mặc định (~/.claude): $CLAUDE_INFO"; fi
-  else no "claude"; fi
+  else no "claude not installed"; fi
   if command -v codex >/dev/null; then
     if codex login status >/dev/null 2>&1; then ok "codex: $(codex login status 2>&1 | head -1) · model $CODEX_MODEL"; USABLE+=(codex)
-    else no "codex chưa đăng nhập (codex login)"; fi
-  else no "codex"; fi
+    else no "codex not logged in (codex login)"; fi
+  else no "codex not installed"; fi
   GEM_PICK=""
   if command -v agy >/dev/null; then
     GM="$(agy models 2>/dev/null | awk '{print $1}' | grep -E '^gemini' || true)"
-    if [[ -z "$GM" ]]; then no "agy chưa đăng nhập hoặc không có model gemini (mở agy để đăng nhập)"
+    if [[ -z "$GM" ]]; then no "agy not logged in, or it has no Gemini model (open agy to log in)"
     else
-      if grep -qx "$GEMINI_MODEL" <<<"$GM"; then GEM_PICK="$GEMINI_MODEL"
-      else GEM_PICK="$(grep -E -- '-medium$' <<<"$GM" | head -1)"; GEM_PICK="${GEM_PICK:-$(head -1 <<<"$GM")}"; fi
-      ok "agy: model có: $(echo $GM)"; USABLE+=(gemini)
+      # Model mặc định → model -medium đầu tiên → model đầu tiên
+      if grep -qx -- "$GEMINI_MODEL" <<<"$GM"; then GEM_PICK="$GEMINI_MODEL"
+      else GEM_PICK="$(grep -m1 -E -- '-medium$' <<<"$GM" || head -1 <<<"$GM")"; fi
+      ok "agy models: $(echo $GM)"; USABLE+=(gemini)
     fi
-  else no "agy"; fi
-  echo "DÙNG_ĐƯỢC=${USABLE[*]:-}"
-  if [[ ${#USABLE[@]} -lt 2 ]]; then echo "DỪNG: cần ít nhất 2 model dùng được"; exit 0; fi
-  # Đề xuất: mọi model dùng được + giữ các khoá đã có trong config cũ + effort hiện tại
-  echo "ĐỀ_XUẤT:"
+  else no "agy not installed"; fi
+  echo "USABLE=${USABLE[*]:-}"
+  if [[ ${#USABLE[@]} -lt 2 ]]; then echo "STOP: at least 2 usable models are needed"; exit 0; fi
+  echo "SUGGESTED:"
   echo "CROSS_REVIEW_MODELS=${USABLE[*]}"
-  KEEP="$([[ -f "$CONFIG_FILE" ]] && grep -oE '^[A-Z_]+=' "$CONFIG_FILE" | tr -d = || true)"
-  for k in CLAUDE_HOME CLAUDE_EXPECT_EMAIL CLAUDE_MODEL CLAUDE_EFFORT MERGE_MODEL MERGE_EFFORT CODEX_MODEL CODEX_EFFORT \
-           GEMINI_MODEL REVIEW_TIMEOUT MERGE_TIMEOUT CHECK_TIMEOUT DEBATE_TIMEOUT; do
-    v="${!k}"; [[ "$k" == GEMINI_MODEL && -n "$GEM_PICK" ]] && v="$GEM_PICK"
-    if grep -qx "$k" <<<"$KEEP" || [[ "$k" == CLAUDE_EFFORT || "$k" == CODEX_EFFORT ]] \
-       || [[ "$k" == GEMINI_MODEL && -n "$GEM_PICK" && "$GEM_PICK" != "$GEMINI_MODEL" ]]; then
-      [[ -n "$v" ]] && echo "$k=$v"
-    fi
-  done
+  if [[ -n "$CLAUDE_HOME" ]]; then echo "CLAUDE_HOME=$CLAUDE_HOME"; fi
+  echo "CLAUDE_EFFORT=$CLAUDE_EFFORT"
+  echo "CODEX_EFFORT=$CODEX_EFFORT"
+  if [[ -n "$GEM_PICK" ]]; then echo "GEMINI_MODEL=$GEM_PICK"; fi
   exit 0
 fi
 
-# ---- --write-config KEY=VALUE ...: ghi file cấu hình (bản cũ → .bak), kiểm giá trị trước khi ghi ----
+# ---- --write-config KEY=VALUE ...: ghi đè file cấu hình, kiểm giá trị trước khi ghi ----
 if [[ "${1:-}" == "--write-config" ]]; then
   shift
   KEYS='CROSS_REVIEW_MODELS|CLAUDE_HOME|CLAUDE_EXPECT_EMAIL|CLAUDE_MODEL|CLAUDE_EFFORT|MERGE_MODEL|MERGE_EFFORT|CODEX_MODEL|CODEX_EFFORT|GEMINI_MODEL|REVIEW_TIMEOUT|MERGE_TIMEOUT|CHECK_TIMEOUT|DEBATE_TIMEOUT'
-  OUT="# Ghi bởi /cross-review --setup ngày $(date +%Y-%m-%d). Sửa tay được; chạy lại /cross-review --setup để làm lại."$'\n'
+  OUT="# Written by /cross-review --setup on $(date +%Y-%m-%d). You can edit it; run /cross-review --setup to start over."$'\n'
   for kv in "$@"; do
     k="${kv%%=*}"; v="${kv#*=}"
     [[ "$kv" == *=* && "$k" =~ ^($KEYS)$ ]] || { echo "LỖI: khoá không hợp lệ: $kv"; exit 1; }
@@ -144,9 +143,8 @@ if [[ "${1:-}" == "--write-config" ]]; then
     OUT+="$k=\"$v\""$'\n'
   done
   mkdir -p "$(dirname "$CONFIG_FILE")"
-  BAK=""; if [[ -f "$CONFIG_FILE" ]]; then cp "$CONFIG_FILE" "$CONFIG_FILE.bak"; BAK=" (bản cũ: $CONFIG_FILE.bak)"; fi
   printf '%s' "$OUT" > "$CONFIG_FILE"
-  echo "ĐÃ GHI $CONFIG_FILE$BAK"
+  echo "WRITTEN $CONFIG_FILE"
   cat "$CONFIG_FILE"
   exit 0
 fi

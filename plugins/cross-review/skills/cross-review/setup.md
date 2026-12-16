@@ -1,70 +1,76 @@
-# Setup cross-review
+# cross-review setup
 
-Đọc file này khi user gõ `/cross-review --setup`, hoặc khi chưa có file cấu hình. Mục tiêu: user chỉ cần
-Enter một lần để nhận cấu hình đề xuất. Em tự kiểm tra, tự đề xuất, tự ghi file; không bắt user gõ giá trị.
+Read this when the user runs `/cross-review --setup`, or when there is no config file yet. Goal: the user presses
+Enter once to accept the suggested config. You check, suggest and write the file; never make the user copy or edit one.
 
-## 1. Kiểm tra máy (không tốn token)
+Every setup starts from scratch: the old config is not read and does not affect the suggestion.
+
+**Language:** the texts below are in English. Ask and report in the user's language, following the language rule at
+the top of SKILL.md (English if you cannot tell).
+
+## 1. Check the machine (uses no tokens)
 
 ```bash
 bash "<SKILL_DIR>/review.sh" --setup
 ```
 
-Báo cáo gồm: config cũ (`cũ:`), dòng `OK` / `THIẾU` / `CHƯA_RÕ`, `INFO claude mặc định` (khi đang dùng thư mục Claude
-riêng), `DÙNG_ĐƯỢC=`, rồi `ĐỀ_XUẤT:` (mỗi dòng một `KHOÁ=giá trị`) hoặc `DỪNG:`.
+It prints `OK` / `MISSING` / `UNKNOWN` lines, `USABLE=`, then `SUGGESTED:` (one `KEY=value` per line) or `STOP:`.
 
-- `THIẾU` công cụ (`git`, `gh`, `jq`, `perl`, `timeout`) hoặc `gh chưa đăng nhập` → báo lệnh cài/đăng nhập
-  (macOS: `brew install gh jq coreutils`, `gh auth login`), dừng, không ghi gì.
-- `CHƯA_RÕ claude` → chưa kết luận được, KHÔNG bảo user đăng nhập ngay. Chạy lại bước này với môi trường sạch:
-  `env -i HOME="$HOME" USER="$USER" PATH="$PATH" TERM=xterm bash "<SKILL_DIR>/review.sh" --setup`. Ra `OK` → môi trường
-  phiên này làm CLI đọc sai: báo user đó là lỗi của skill, dừng, không ghi gì. Vẫn không `OK` → mới báo đăng nhập lại.
-- `DỪNG:` (dưới 2 model dùng được) → báo lệnh đăng nhập cho từng model đang `THIẾU` (`codex login`; agy: mở
-  `agy` để đăng nhập; Claude: `claude` rồi `/login`), dừng, không ghi gì. Đăng nhập xong gõ lại `/cross-review --setup`.
+- `MISSING` tool (`git`, `gh`, `jq`, `perl`, `timeout`) or `gh not logged in` → give the install / login command
+  (macOS: `brew install gh jq coreutils`, `gh auth login`), stop, write nothing.
+- `UNKNOWN claude` → the login could not be determined; do NOT tell the user to log in yet. Run this step again in a clean
+  environment: `env -i HOME="$HOME" USER="$USER" PATH="$PATH" TERM=xterm bash "<SKILL_DIR>/review.sh" --setup`.
+  If that says `OK`, this session's environment confuses the CLI: tell the user it is a bug in the skill, stop, write
+  nothing. If it is still not `OK`, ask the user to log in again.
+- `STOP:` (fewer than 2 usable models) → give the login command for each `MISSING` model (`codex login`; agy: open
+  `agy` to log in; Claude: `claude`, then `/login`), stop, write nothing. After logging in, they run
+  `/cross-review --setup` again.
 
-## 2. Hỏi đúng một lần
+## 2. Ask exactly once
 
-Dùng AskUserQuestion (không có tool đó thì hỏi bằng 1 câu với 3 lựa chọn như dưới). Một câu hỏi, header `Setup`:
-"Dùng cấu hình này cho cross-review?". Gắn `preview` cho lựa chọn đầu, tóm tắt `ĐỀ_XUẤT` bằng lời thường:
+Use AskUserQuestion (without that tool, ask one question with the same 3 options). Header `Setup`, question:
+"Use this config for cross-review?". Give the first option a `preview` that puts `SUGGESTED` in plain words:
 
 ```
-Model: Claude + Codex  (Gemini tắt: agy chưa đăng nhập)
-Claude: tài khoản <email trong dòng OK claude>
-Effort: Claude medium · Codex medium · bước gộp low
-Gemini: <GEMINI_MODEL>   ← chỉ khi có gemini
+Models: Claude + Codex  (Gemini off: agy is not logged in)
+Claude: account <email from the OK claude line>
+Effort: Claude medium · Codex medium · merge step low
+Gemini: <GEMINI_MODEL>   ← only when gemini is used
 ```
 
-Lựa chọn, theo thứ tự:
-1. `Dùng đề xuất (Recommended)`: ghi ngay `ĐỀ_XUẤT`.
-2. `Đổi effort`: hỏi tiếp mục 3.
-3. `Đổi model hoặc tài khoản Claude`: hỏi tiếp mục 4.
+Options, in this order:
+1. `Use suggested (Recommended)`: write `SUGGESTED` right away.
+2. `Change effort`: go to section 3.
+3. `Change models or Claude account`: go to section 4.
 
-## 3. Đổi effort
+## 3. Change effort
 
-Một lần AskUserQuestion, mỗi model đang dùng một câu (header là tên model). Mức hiện tại đứng đầu, kèm `(Recommended)`:
-- Claude, Codex: `medium` (mặc định, cân bằng), `high` (kỹ hơn, chậm và tốn hơn), `xhigh` (PR lớn hoặc đụng
-  tiền, quyền), `low` (PR nhỏ, cần nhanh).
-- Gemini: effort nằm trong tên model. Chỉ hỏi khi dòng `agy: model có:` có từ 2 model cùng dòng trở lên; lựa chọn là
-  các model đó (tối đa 4, model đang chọn đứng đầu). Ghi vào `GEMINI_MODEL`.
+One AskUserQuestion with one question per model in use (header: the model name). `medium` comes first, marked `(Recommended)`:
+- Claude, Codex: `medium` (default, balanced), `high` (more thorough, slower, costs more), `xhigh` (large PRs, or PRs that
+  touch money or permissions), `low` (small PRs, quick).
+- Gemini: effort is part of the model name. Ask only when the `agy models:` line has 2 or more models of the same
+  family; the options are those models (at most 4, the suggested one first). Write the choice to `GEMINI_MODEL`.
 
-## 4. Đổi model hoặc tài khoản Claude
+## 4. Change models or Claude account
 
-Một lần AskUserQuestion:
-- Câu `Model`: "Review bằng những model nào?". Đầu tiên là toàn bộ `DÙNG_ĐƯỢC` (Recommended); có 3 model thì
-  thêm 3 cặp. Model đang `THIẾU` không đưa vào lựa chọn; nhắc 1 dòng cách đăng nhập để bật lại.
-- Câu `Tài khoản` (chỉ khi Claude được dùng): `Giữ <email hiện tại> (Recommended)`, `Tài khoản mặc định
-  ~/.claude (<email trong dòng INFO>)` (chỉ khi có dòng INFO). User gõ thư mục khác qua "Other" → chạy lại
-  `CLAUDE_HOME="<thư mục>" bash "<SKILL_DIR>/review.sh" --setup` để chắc đã đăng nhập, rồi dùng thư mục đó.
-  Chọn tài khoản mặc định → bỏ `CLAUDE_HOME`; bỏ luôn `CLAUDE_EXPECT_EMAIL` nếu email khác.
+One AskUserQuestion:
+- `Models`: "Which models should review?". First all of `USABLE` (Recommended); with 3 models, add the 3 pairs. With
+  only 2 usable models, skip this question. Do not offer `MISSING` models; say in one line how to log in to turn them on.
+- `Account` (only when Claude is used): "Which Claude account?". Options: `Keep <current email> (Recommended)` and
+  `Another config folder` (the user types the folder under "Other"). With a folder, run
+  `CLAUDE_HOME="<folder>" bash "<SKILL_DIR>/review.sh" --setup` to make sure it is logged in, then use its `SUGGESTED`.
 
-## 5. Ghi cấu hình
+## 5. Write the config
 
-Truyền mọi dòng `ĐỀ_XUẤT` (đã sửa theo lựa chọn), mỗi dòng một tham số trong ngoặc kép:
+Pass every `SUGGESTED` line (changed to match the choices), each as one quoted argument:
 
 ```bash
 bash "<SKILL_DIR>/review.sh" --write-config "CROSS_REVIEW_MODELS=claude codex" "CLAUDE_EFFORT=medium" …
 ```
 
-Script kiểm giá trị, cất file cũ thành `config.env.bak`, in file mới. Lỗi `LỖI:` → sửa tham số theo thông báo, chạy lại 1 lần.
+The script checks the values, overwrites the config file and prints it. On `LỖI:` (error), fix
+the argument it names and run it once more.
 
-Báo user 2–3 dòng: lần review tới chạy model nào với effort nào, file ở đâu, model nào đang tắt và cách bật lại
-(đăng nhập rồi `/cross-review --setup`). Gọi từ `/cross-review --setup` thì dừng ở đây; gọi từ Bước 0 của
-review thì chạy tiếp review.
+Tell the user in 2–3 lines: which models the next review runs and at which effort, where the file is, which models are
+off and how to turn them on (log in, then `/cross-review --setup`). If started by `/cross-review --setup`, stop here; if
+started from Step 0 of a review, continue with the review.

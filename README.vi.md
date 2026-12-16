@@ -14,7 +14,7 @@ Model nào chưa đăng nhập, hết hạn mức hoặc lỗi thì tự bị b�
 Mọi model chỉ đọc code: Claude chỉ có tool đọc, Codex chạy `--sandbox read-only`, agy chạy
 `--sandbox` với danh sách lệnh đọc cho phép sẵn.
 
-> Kết quả review trả lời theo ngôn ngữ bạn dùng với Claude Code; prompt nội bộ gửi các model viết bằng tiếng Việt.
+> Câu hỏi setup và kết quả review theo ngôn ngữ bạn dùng với Claude Code (mặc định tiếng Anh); prompt nội bộ gửi các model viết bằng tiếng Việt.
 
 ## Cài đặt
 
@@ -45,8 +45,9 @@ Thiếu `claude` / `codex` / `agy` thì model đó bị bỏ; cần ít nhất 2
 Lần đầu chạy `/cross-review`, hoặc bất cứ lúc nào gõ `/cross-review --setup`, Claude tự kiểm máy
 (không tốn token): công cụ còn thiếu, 3 CLI đã đăng nhập chưa, model Gemini nào có. Rồi nó đưa ra một cấu hình
 đề xuất (model dùng được, tài khoản Claude, effort), bạn Enter là nhận. Muốn đổi effort hay bỏ bớt model thì chọn
-lựa chọn khác trong cùng thẻ hỏi. Cấu hình ghi vào `~/.config/cross-review/config.env`, bản cũ giữ ở
-`config.env.bak`. Muốn tự sửa: xem mẫu `config.example.env`.
+lựa chọn khác trong cùng thẻ hỏi. Cấu hình ghi vào `~/.config/cross-review/config.env`.
+Mỗi lần setup là làm lại từ đầu và ghi đè cấu hình cũ. Bạn không cần tự sửa file này; nếu muốn, xem
+mẫu `config.example.env`.
 
 Một CLI hết hạn đăng nhập (vd agy) thì chạy `/cross-review --setup` lại: model đó được tắt trong
 `CROSS_REVIEW_MODELS`, review không kiểm tra hay chờ nó nữa. Đăng nhập lại rồi setup lại để bật.

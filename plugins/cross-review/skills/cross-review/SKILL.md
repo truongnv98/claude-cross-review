@@ -1,10 +1,14 @@
 ---
 name: cross-review
-description: Review PR bằng 3 model — Claude, Codex, Gemini (agy) — review độc lập, gộp có ghi ai tìm, cùng recheck toàn bộ, tranh luận khi khác kết luận, rồi tổng hợp issue / root cause / solution. Dùng khi user gõ /cross-review, hoặc nói "review chéo", "cross review", "3 con review", "Claude + Codex review PR". `/cross-review --setup` (hoặc "setup lại cross-review") kiểm máy và ghi lại cấu hình model, effort.
-argument-hint: <số PR hoặc URL> [URL PR liên quan …] [ghi chú trọng tâm] | --setup
+description: Review a GitHub PR with 3 models (Claude, Codex, Gemini via agy) — independent reviews, one merged list noting who found what, a recheck of every issue by every model, a debate where conclusions differ, then a summary of issue / root cause / solution. Use when the user types /cross-review or says "cross review", "review this PR with Claude and Codex", "review chéo", "3 con review", "Claude + Codex review PR". `/cross-review --setup` (or "set up cross-review again", "setup lại cross-review") checks the machine and writes the models and effort to use.
+argument-hint: <PR number or URL> [related PR URLs …] [focus notes] | --setup
 ---
 
 # cross-review
+
+**Ngôn ngữ trả lời (áp dụng cho mọi thứ user nhìn thấy: câu hỏi, lựa chọn, preview, báo lỗi, kết quả).** File này viết
+bằng tiếng Việt chỉ là nội bộ, KHÔNG phải dấu hiệu user nói tiếng Việt. Chọn theo thứ tự: ngôn ngữ user viết trong cuộc trò
+chuyện → ngôn ngữ user đã đặt (cài đặt ngôn ngữ, CLAUDE.md, memory) → tiếng Anh.
 
 `review.sh` chạy B1–B4 bằng CLI headless với các model trong `CROSS_REVIEW_MODELS` (mặc định cả 3):
 Claude (`claude -p`), Codex (`codex exec`), Gemini (`agy`, mặc định `gemini-4-neon-medium`):
@@ -34,7 +38,8 @@ recheck. Bước gộp/lọc (rẻ, không tool) dùng Claude Sonnet; Claude h�
 Prompt ở `prompts/` (tên model điền qua `{{MODELS}}`). Danh sách model dùng, model, effort, timeout, thư mục cấu hình Claude
 riêng, email Claude bắt buộc: mặc định ở đầu `review.sh`, ghi đè trong
 `~/.config/cross-review/config.env` (mẫu: `config.example.env` ở gốc repo plugin).
-User muốn model khác cho lần chạy này → thêm biến trước lệnh, vd `GEMINI_MODEL=<tên>` (`agy models` để xem tên).
+User muốn model / effort khác cho lần chạy này → thêm biến trước lệnh (thắng file cấu hình), vd `GEMINI_MODEL=<tên>`
+(`agy models` để xem tên), `CODEX_EFFORT=high`. Riêng effort Claude dùng `CROSS_REVIEW_CLAUDE_EFFORT=high`.
 
 `review.sh` nằm cùng thư mục với file SKILL.md này ("Base directory for this skill" khi skill được nạp).
 Bên dưới gọi thư mục đó là `<SKILL_DIR>`. Chạy lệnh từ thư mục git của repo cần review (nhiều PR: repo
@@ -100,7 +105,7 @@ Chốt solution từng lỗi (từ solution từng model trong `merged.md` + c�
 - Khác nhau → em chọn theo tiêu chí: sửa ở tầng gây lỗi, không lách, dùng lại pattern repo, sửa hết chỗ tương tự,
   ít code. Ghi "Em quyết (lý do)". Không tự nghĩ cách mới khi các model đã có cách đạt tiêu chí.
 
-Trả lời user bằng ngôn ngữ user đang dùng trong cuộc trò chuyện (mặc định tiếng Việt), gọn. Nhãn trong mẫu
+Trả lời user gọn, theo "Ngôn ngữ trả lời" ở đầu file (mặc định tiếng Anh). Nhãn trong mẫu
 dưới (Issue, ĐÚNG/SAI, Tìm bởi…) cũng dịch theo ngôn ngữ đó:
 
 Câu đầu: merge được / cần sửa trước khi merge, đếm theo mức. Model nào bị bỏ thì nói 1 dòng (lý do).

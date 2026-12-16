@@ -15,7 +15,7 @@ A model that is not logged in, out of quota or failing is dropped (with the reas
 2 models are left, the review stops. All models are read-only: Claude only gets read tools, Codex runs
 with `--sandbox read-only`, and agy runs with `--sandbox` and a list of allowed read commands.
 
-> The final summary is written in the language you use with Claude Code. The internal prompts sent to
+> The final summary and the setup questions are in the language you use with Claude Code (English by default). The internal prompts sent to
 > the models are in Vietnamese.
 
 ## Install
@@ -48,8 +48,8 @@ The first time you run `/cross-review`, or any time you run `/cross-review --set
 machine (uses no tokens): missing tools, whether the 3 CLIs are logged in, and which Gemini models you have.
 It then shows one suggested setup (usable models, Claude account, effort) that you accept with Enter. To change
 effort or drop a model, pick another option in the same question. The config is written to
-`~/.config/cross-review/config.env`, and the old one is kept as `config.env.bak`. To edit it by hand, see
-`config.example.env`.
+`~/.config/cross-review/config.env`. Each setup starts from
+scratch and overwrites the old config. You never have to edit the file; if you want to, see `config.example.env`.
 
 If one CLI's login expires (for example agy), run `/cross-review --setup` again: that model is turned off in
 `CROSS_REVIEW_MODELS`, so reviews no longer check or wait for it. Log in again and rerun setup to turn it back on.
