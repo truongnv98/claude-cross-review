@@ -56,7 +56,7 @@ email Claude bắt buộc. File này nằm trên máy bạn, không nằm trong 
 
 Effort mặc định để `medium` (Claude, Codex) và `gemini-4-neon-medium` cố ý, để tiết kiệm quota: mức `high`
 tốn quota gấp nhiều lần. PR lớn cần soi kỹ thì nâng riêng lần đó, vd
-`CLAUDE_EFFORT=high CODEX_EFFORT=high GEMINI_MODEL=gemini-4-neon-high`, hoặc ghi vào `config.env`.
+`CROSS_REVIEW_CLAUDE_EFFORT=high CODEX_EFFORT=high GEMINI_MODEL=gemini-4-neon-high`, hoặc ghi vào `config.env`.
 
 ## Dùng
 

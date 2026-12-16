@@ -20,11 +20,14 @@ trap 'rc=$?; echo "LỖI ở bước: $STEP (exit $rc${DIR:+, log: $DIR})"' ERR
 # Mặc định ở đây; ghi đè trong file cấu hình riêng mỗi máy (không commit), xem config.example.env:
 #   ${CROSS_REVIEW_CONFIG:-~/.config/cross-review/config.env}
 CONFIG_FILE="${CROSS_REVIEW_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/cross-review/config.env}"
+# App Claude Code tự đặt CLAUDE_EFFORT cho phiên của nó: bỏ, không lẫn vào effort của skill.
+# Đổi cho 1 lần chạy: CROSS_REVIEW_CLAUDE_EFFORT=high.
+unset CLAUDE_EFFORT
 # shellcheck disable=SC1090
 [[ -f "$CONFIG_FILE" ]] && source "$CONFIG_FILE"
 CLAUDE_HOME="${CLAUDE_HOME:-}"                     # thư mục cấu hình Claude riêng (CLAUDE_CONFIG_DIR); trống = mặc định
 CLAUDE_EXPECT_EMAIL="${CLAUDE_EXPECT_EMAIL:-}"     # có giá trị → Claude phải đăng nhập đúng email này
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"; CLAUDE_EFFORT="${CLAUDE_EFFORT:-medium}"   # B1, B3, B4
+CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"; CLAUDE_EFFORT="${CROSS_REVIEW_CLAUDE_EFFORT:-${CLAUDE_EFFORT:-medium}}"   # B1, B3, B4
 MERGE_MODEL="${MERGE_MODEL:-claude-sonnet-5-5}"; MERGE_EFFORT="${MERGE_EFFORT:-low}"       # B2, B3.5: chỉ ghép/lọc
 CODEX_MODEL="${CODEX_MODEL:-gpt-6.1-sol}";       CODEX_EFFORT="${CODEX_EFFORT:-medium}"
 GEMINI_MODEL="${GEMINI_MODEL:-gemini-4-neon-medium}"                                      # agy models để xem tên
@@ -40,31 +43,55 @@ CHECK_TIMEOUT="${CHECK_TIMEOUT:-20m}";   DEBATE_TIMEOUT="${DEBATE_TIMEOUT:-15m}"
 # ==============================
 
 SKILL_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# ---- Gọi Claude: --setup và review dùng chung ----
+# claude_env <thư mục cấu hình hoặc rỗng> → CLAUDE_ENV (dùng qua `env`, chạy được dưới `timeout`).
+# Bỏ biến của app đang chạy phiên này: CLAUDE_SECURESTORAGE_CONFIG_DIR làm CLI tìm đăng nhập ở profile của app;
+# CLAUDE_CONFIG_DIR thừa kế làm "mặc định" không còn là ~/.claude; 3 biến tài khoản làm CLI ghi tài khoản của app
+# vào .claude.json của thư mục khác.
+claude_env() {
+  CLAUDE_ENV=(env -u CLAUDE_SECURESTORAGE_CONFIG_DIR -u CLAUDE_CONFIG_DIR
+              -u CLAUDE_CODE_USER_EMAIL -u CLAUDE_CODE_ACCOUNT_UUID -u CLAUDE_CODE_ORGANIZATION_UUID)
+  [[ -z "$1" ]] || CLAUDE_ENV+=("CLAUDE_CONFIG_DIR=$1")
+}
+# claude_check <thư mục hoặc rỗng> [email bắt buộc] → CLAUDE_STATE = ok | email | unknown | out, CLAUDE_INFO = mô tả.
+# unknown: không được coi là chưa đăng nhập (CLI không trả lời được, hoặc thư mục có ghi tài khoản mà CLI báo chưa).
+claude_check() {
+  local a acc f="${1:-$HOME}/.claude.json"
+  claude_env "$1"
+  a="$("${CLAUDE_ENV[@]}" claude auth status 2>/dev/null || true)"
+  if jq -e '.loggedIn == true' <<<"$a" >/dev/null 2>&1; then
+    CLAUDE_INFO="$(jq -r '"\(.email // "?") · \(.subscriptionType // .authMethod // "?") · config \(.configDirectory // "mặc định")"' <<<"$a")"
+    CLAUDE_STATE=ok
+    [[ -z "${2:-}" || "$(jq -r '.email // ""' <<<"$a")" == "$2" ]] || { CLAUDE_STATE=email; CLAUDE_INFO="đăng nhập $CLAUDE_INFO, không phải $2 (CLAUDE_EXPECT_EMAIL)"; }
+    return 0
+  fi
+  acc="$(jq -r '.oauthAccount.emailAddress // ""' "$f" 2>/dev/null || true)"
+  if ! jq -e '.loggedIn == false' <<<"$a" >/dev/null 2>&1; then
+    CLAUDE_STATE=unknown; CLAUDE_INFO="không xác minh được đăng nhập: claude auth status không trả kết quả đọc được"
+  elif [[ -n "$acc" ]]; then
+    CLAUDE_STATE=unknown; CLAUDE_INFO="không xác minh được đăng nhập: CLI báo chưa đăng nhập nhưng $f có ghi tài khoản $acc"
+  else CLAUDE_STATE=out; CLAUDE_INFO="chưa đăng nhập"; fi
+}
 # ---- --setup: kiểm tra máy (không tốn token) + in cấu hình đề xuất; coordinator hỏi user rồi --write-config ----
 if [[ "${1:-}" == "--setup" ]]; then
-  ok() { echo "OK   $*"; }; no() { echo "THIẾU $*"; }
+  ok() { echo "OK   $*"; }; no() { echo "THIẾU $*"; }; unsure() { echo "CHƯA_RÕ $*"; }
   command -v jq >/dev/null || { no "jq (cần để kiểm tra tiếp: brew install jq)"; exit 0; }
   echo "CONFIG_FILE=$CONFIG_FILE ($([[ -f "$CONFIG_FILE" ]] && echo "đã có" || echo "chưa có"))"
   [[ -f "$CONFIG_FILE" ]] && grep -E '^[A-Z_]+=' "$CONFIG_FILE" | sed 's/^/  cũ: /'
   for t in git gh jq perl timeout; do command -v "$t" >/dev/null && ok "$t" || no "$t"; done
   gh auth status >/dev/null 2>&1 && ok "gh đã đăng nhập" || no "gh chưa đăng nhập (gh auth login)"
   USABLE=()
-  claude_status() {  # claude_status <thư mục cấu hình hoặc rỗng>: in "email · gói · config" hoặc rỗng
-    local a e=(env); [[ -n "$1" ]] && e+=("CLAUDE_CONFIG_DIR=$1")
-    a="$("${e[@]}" claude auth status 2>/dev/null || true)"
-    jq -e '.loggedIn == true' <<<"$a" >/dev/null 2>&1 || return 1
-    jq -r '"\(.email // "?") · \(.subscriptionType // .authMethod // "?") · config \(.configDirectory // "mặc định")"' <<<"$a"
-  }
   if command -v claude >/dev/null; then
-    if CS="$(claude_status "$CLAUDE_HOME")"; then
-      if [[ -n "$CLAUDE_EXPECT_EMAIL" && "${CS%% ·*}" != "$CLAUDE_EXPECT_EMAIL" ]]; then
-        no "claude đăng nhập $CS, không phải $CLAUDE_EXPECT_EMAIL (CLAUDE_EXPECT_EMAIL)"
-      else ok "claude: $CS"; USABLE+=(claude); fi
-    else no "claude chưa đăng nhập${CLAUDE_HOME:+ (CLAUDE_HOME=$CLAUDE_HOME)}"; fi
+    claude_check "$CLAUDE_HOME" "$CLAUDE_EXPECT_EMAIL"
+    W="${CLAUDE_HOME:+ (CLAUDE_HOME=$CLAUDE_HOME)}"
+    case "$CLAUDE_STATE" in
+      ok) ok "claude: $CLAUDE_INFO"; USABLE+=(claude) ;;
+      unknown) unsure "claude $CLAUDE_INFO$W" ;;
+      *) no "claude $CLAUDE_INFO$W" ;;
+    esac
     # Có CLAUDE_HOME → báo thêm tài khoản mặc định để user chọn đổi
-    if [[ -n "$CLAUDE_HOME" ]]; then
-      CD="$(claude_status "" || echo "chưa đăng nhập")"; echo "INFO claude mặc định (~/.claude): $CD"
-    fi
+    if [[ -n "$CLAUDE_HOME" ]]; then claude_check ""; echo "INFO claude mặc định (~/.claude): $CLAUDE_INFO"; fi
   else no "claude"; fi
   if command -v codex >/dev/null; then
     if codex login status >/dev/null 2>&1; then ok "codex: $(codex login status 2>&1 | head -1) · model $CODEX_MODEL"; USABLE+=(codex)
@@ -332,16 +359,13 @@ prompt() { ID="${2:-}" perl -0pe 's/\{\{(\w+)\}\}/$ENV{$1}/g' "$SKILL_DIR/prompt
 
 STEP="B0 kiểm tra đăng nhập"
 # ---- Kiểm tra trước khi chạy (không tốn token): model nào chưa đăng nhập thì bỏ ----
-# CLAUDE_ENV: thêm CLAUDE_CONFIG_DIR khi có CLAUDE_HOME (dùng qua `env`, chạy được dưới `timeout`)
-CLAUDE_ENV=(env); [[ -n "$CLAUDE_HOME" ]] && CLAUDE_ENV+=("CLAUDE_CONFIG_DIR=$CLAUDE_HOME")
 wanted() { [[ " $(tr '[:upper:],' '[:lower:] ' <<<"$CROSS_REVIEW_MODELS") " == *" $1 "* ]]; }
-CLAUDE_AUTH="$(command -v claude >/dev/null && "${CLAUDE_ENV[@]}" claude auth status 2>/dev/null || true)"
 if ! wanted claude; then OFF+=(Claude)
-elif ! jq -e '.loggedIn == true' <<<"$CLAUDE_AUTH" >/dev/null 2>&1; then
-  DROPPED+=("Claude (kiểm tra: chưa cài hoặc chưa đăng nhập)")
-elif [[ -n "$CLAUDE_EXPECT_EMAIL" ]] && [[ "$(jq -r '.email // ""' <<<"$CLAUDE_AUTH")" != "$CLAUDE_EXPECT_EMAIL" ]]; then
-  DROPPED+=("Claude (kiểm tra: không đăng nhập đúng $CLAUDE_EXPECT_EMAIL)")
-else ACTIVE+=(Claude); fi
+elif ! command -v claude >/dev/null; then DROPPED+=("Claude (kiểm tra: chưa cài)")
+else
+  claude_check "$CLAUDE_HOME" "$CLAUDE_EXPECT_EMAIL"
+  if [[ "$CLAUDE_STATE" == ok ]]; then ACTIVE+=(Claude); else DROPPED+=("Claude (kiểm tra: $CLAUDE_INFO)"); fi
+fi
 if ! wanted codex; then OFF+=(Codex)
 elif command -v codex >/dev/null && codex login status >/dev/null 2>&1; then ACTIVE+=(Codex)
 else DROPPED+=("Codex (kiểm tra: chưa đăng nhập)"); fi

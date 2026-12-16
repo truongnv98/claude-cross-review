@@ -9,11 +9,14 @@ Enter một lần để nhận cấu hình đề xuất. Em tự kiểm tra, t�
 bash "<SKILL_DIR>/review.sh" --setup
 ```
 
-Báo cáo gồm: config cũ (`cũ:`), dòng `OK` / `THIẾU`, `INFO claude mặc định` (khi đang dùng thư mục Claude
+Báo cáo gồm: config cũ (`cũ:`), dòng `OK` / `THIẾU` / `CHƯA_RÕ`, `INFO claude mặc định` (khi đang dùng thư mục Claude
 riêng), `DÙNG_ĐƯỢC=`, rồi `ĐỀ_XUẤT:` (mỗi dòng một `KHOÁ=giá trị`) hoặc `DỪNG:`.
 
 - `THIẾU` công cụ (`git`, `gh`, `jq`, `perl`, `timeout`) hoặc `gh chưa đăng nhập` → báo lệnh cài/đăng nhập
   (macOS: `brew install gh jq coreutils`, `gh auth login`), dừng, không ghi gì.
+- `CHƯA_RÕ claude` → chưa kết luận được, KHÔNG bảo user đăng nhập ngay. Chạy lại bước này với môi trường sạch:
+  `env -i HOME="$HOME" USER="$USER" PATH="$PATH" TERM=xterm bash "<SKILL_DIR>/review.sh" --setup`. Ra `OK` → môi trường
+  phiên này làm CLI đọc sai: báo user đó là lỗi của skill, dừng, không ghi gì. Vẫn không `OK` → mới báo đăng nhập lại.
 - `DỪNG:` (dưới 2 model dùng được) → báo lệnh đăng nhập cho từng model đang `THIẾU` (`codex login`; agy: mở
   `agy` để đăng nhập; Claude: `claude` rồi `/login`), dừng, không ghi gì. Đăng nhập xong gõ lại `/cross-review --setup`.
 

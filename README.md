@@ -59,7 +59,7 @@ You can change: which models are used, model and effort for each reviewer, timeo
 
 Effort defaults to `medium` (Claude, Codex) and `gemini-4-neon-medium` on purpose, to save quota: `high`
 costs several times more. For a large PR that needs a deeper look, raise it for that run, e.g.
-`CLAUDE_EFFORT=high CODEX_EFFORT=high GEMINI_MODEL=gemini-4-neon-high`, or set it in `config.env`.
+`CROSS_REVIEW_CLAUDE_EFFORT=high CODEX_EFFORT=high GEMINI_MODEL=gemini-4-neon-high`, or set it in `config.env`.
 
 ## Usage
 
