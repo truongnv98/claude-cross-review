@@ -28,6 +28,8 @@ CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"; CLAUDE_EFFORT="${CLAUDE_EFFORT:
 MERGE_MODEL="${MERGE_MODEL:-claude-sonnet-5-5}"; MERGE_EFFORT="${MERGE_EFFORT:-low}"       # B2, B3.5: chỉ ghép/lọc
 CODEX_MODEL="${CODEX_MODEL:-gpt-6.1-sol}";       CODEX_EFFORT="${CODEX_EFFORT:-medium}"
 GEMINI_MODEL="${GEMINI_MODEL:-gemini-4-neon-medium}"                                      # agy models để xem tên
+# Model được dùng (claude codex gemini). Model không có trong danh sách: không kiểm tra, không chạy.
+CROSS_REVIEW_MODELS="${CROSS_REVIEW_MODELS:-claude codex gemini}"
 # agy headless không hỏi quyền được: lệnh ngoài danh sách này bị chặn và agy dừng cả lượt.
 # Chỉ lệnh đọc (không sed/find: có -i, -delete/-exec). Chạy --sandbox --mode auto; account chưa có auto thì
 # agy tự về mode mặc định (log: "--mode auto is not available") và chỉ chạy được lệnh trong danh sách này.
@@ -38,29 +40,87 @@ CHECK_TIMEOUT="${CHECK_TIMEOUT:-20m}";   DEBATE_TIMEOUT="${DEBATE_TIMEOUT:-15m}"
 # ==============================
 
 SKILL_DIR="$(cd "$(dirname "$0")" && pwd)"
-# ---- --setup: kiểm tra máy (không tốn token) cho lần cài đầu; coordinator đọc báo cáo rồi ghi config ----
+# ---- --setup: kiểm tra máy (không tốn token) + in cấu hình đề xuất; coordinator hỏi user rồi --write-config ----
 if [[ "${1:-}" == "--setup" ]]; then
   ok() { echo "OK   $*"; }; no() { echo "THIẾU $*"; }
   command -v jq >/dev/null || { no "jq (cần để kiểm tra tiếp: brew install jq)"; exit 0; }
   echo "CONFIG_FILE=$CONFIG_FILE ($([[ -f "$CONFIG_FILE" ]] && echo "đã có" || echo "chưa có"))"
+  [[ -f "$CONFIG_FILE" ]] && grep -E '^[A-Z_]+=' "$CONFIG_FILE" | sed 's/^/  cũ: /'
   for t in git gh jq perl timeout; do command -v "$t" >/dev/null && ok "$t" || no "$t"; done
   gh auth status >/dev/null 2>&1 && ok "gh đã đăng nhập" || no "gh chưa đăng nhập (gh auth login)"
-  CENV=(env); [[ -n "$CLAUDE_HOME" ]] && CENV+=("CLAUDE_CONFIG_DIR=$CLAUDE_HOME")
+  USABLE=()
+  claude_status() {  # claude_status <thư mục cấu hình hoặc rỗng>: in "email · gói · config" hoặc rỗng
+    local a e=(env); [[ -n "$1" ]] && e+=("CLAUDE_CONFIG_DIR=$1")
+    a="$("${e[@]}" claude auth status 2>/dev/null || true)"
+    jq -e '.loggedIn == true' <<<"$a" >/dev/null 2>&1 || return 1
+    jq -r '"\(.email // "?") · \(.subscriptionType // .authMethod // "?") · config \(.configDirectory // "mặc định")"' <<<"$a"
+  }
   if command -v claude >/dev/null; then
-    A="$("${CENV[@]}" claude auth status 2>/dev/null || true)"
-    if jq -e '.loggedIn == true' <<<"$A" >/dev/null 2>&1; then
-      ok "claude: $(jq -r '"\(.email // "?") · \(.subscriptionType // .authMethod // "?") · config \(.configDirectory // "mặc định")"' <<<"$A")"
+    if CS="$(claude_status "$CLAUDE_HOME")"; then
+      if [[ -n "$CLAUDE_EXPECT_EMAIL" && "${CS%% ·*}" != "$CLAUDE_EXPECT_EMAIL" ]]; then
+        no "claude đăng nhập $CS, không phải $CLAUDE_EXPECT_EMAIL (CLAUDE_EXPECT_EMAIL)"
+      else ok "claude: $CS"; USABLE+=(claude); fi
     else no "claude chưa đăng nhập${CLAUDE_HOME:+ (CLAUDE_HOME=$CLAUDE_HOME)}"; fi
+    # Có CLAUDE_HOME → báo thêm tài khoản mặc định để user chọn đổi
+    if [[ -n "$CLAUDE_HOME" ]]; then
+      CD="$(claude_status "" || echo "chưa đăng nhập")"; echo "INFO claude mặc định (~/.claude): $CD"
+    fi
   else no "claude"; fi
   if command -v codex >/dev/null; then
-    codex login status >/dev/null 2>&1 && ok "codex: $(codex login status 2>&1 | head -1) · model đang đặt: $CODEX_MODEL" || no "codex chưa đăng nhập (codex login)"
+    if codex login status >/dev/null 2>&1; then ok "codex: $(codex login status 2>&1 | head -1) · model $CODEX_MODEL"; USABLE+=(codex)
+    else no "codex chưa đăng nhập (codex login)"; fi
   else no "codex"; fi
+  GEM_PICK=""
   if command -v agy >/dev/null; then
     GM="$(agy models 2>/dev/null | awk '{print $1}' | grep -E '^gemini' || true)"
-    if [[ -z "$GM" ]]; then no "agy chưa đăng nhập hoặc không có model gemini"
-    elif grep -qx "$GEMINI_MODEL" <<<"$GM"; then ok "agy: có $GEMINI_MODEL"
-    else no "agy không có $GEMINI_MODEL; model có: $(echo $GM)"; fi
+    if [[ -z "$GM" ]]; then no "agy chưa đăng nhập hoặc không có model gemini (mở agy để đăng nhập)"
+    else
+      if grep -qx "$GEMINI_MODEL" <<<"$GM"; then GEM_PICK="$GEMINI_MODEL"
+      else GEM_PICK="$(grep -E -- '-medium$' <<<"$GM" | head -1)"; GEM_PICK="${GEM_PICK:-$(head -1 <<<"$GM")}"; fi
+      ok "agy: model có: $(echo $GM)"; USABLE+=(gemini)
+    fi
   else no "agy"; fi
+  echo "DÙNG_ĐƯỢC=${USABLE[*]:-}"
+  if [[ ${#USABLE[@]} -lt 2 ]]; then echo "DỪNG: cần ít nhất 2 model dùng được"; exit 0; fi
+  # Đề xuất: mọi model dùng được + giữ các khoá đã có trong config cũ + effort hiện tại
+  echo "ĐỀ_XUẤT:"
+  echo "CROSS_REVIEW_MODELS=${USABLE[*]}"
+  KEEP="$([[ -f "$CONFIG_FILE" ]] && grep -oE '^[A-Z_]+=' "$CONFIG_FILE" | tr -d = || true)"
+  for k in CLAUDE_HOME CLAUDE_EXPECT_EMAIL CLAUDE_MODEL CLAUDE_EFFORT MERGE_MODEL MERGE_EFFORT CODEX_MODEL CODEX_EFFORT \
+           GEMINI_MODEL REVIEW_TIMEOUT MERGE_TIMEOUT CHECK_TIMEOUT DEBATE_TIMEOUT; do
+    v="${!k}"; [[ "$k" == GEMINI_MODEL && -n "$GEM_PICK" ]] && v="$GEM_PICK"
+    if grep -qx "$k" <<<"$KEEP" || [[ "$k" == CLAUDE_EFFORT || "$k" == CODEX_EFFORT ]] \
+       || [[ "$k" == GEMINI_MODEL && -n "$GEM_PICK" && "$GEM_PICK" != "$GEMINI_MODEL" ]]; then
+      [[ -n "$v" ]] && echo "$k=$v"
+    fi
+  done
+  exit 0
+fi
+
+# ---- --write-config KEY=VALUE ...: ghi file cấu hình (bản cũ → .bak), kiểm giá trị trước khi ghi ----
+if [[ "${1:-}" == "--write-config" ]]; then
+  shift
+  KEYS='CROSS_REVIEW_MODELS|CLAUDE_HOME|CLAUDE_EXPECT_EMAIL|CLAUDE_MODEL|CLAUDE_EFFORT|MERGE_MODEL|MERGE_EFFORT|CODEX_MODEL|CODEX_EFFORT|GEMINI_MODEL|REVIEW_TIMEOUT|MERGE_TIMEOUT|CHECK_TIMEOUT|DEBATE_TIMEOUT'
+  OUT="# Ghi bởi /cross-review --setup ngày $(date +%Y-%m-%d). Sửa tay được; chạy lại /cross-review --setup để làm lại."$'\n'
+  for kv in "$@"; do
+    k="${kv%%=*}"; v="${kv#*=}"
+    [[ "$kv" == *=* && "$k" =~ ^($KEYS)$ ]] || { echo "LỖI: khoá không hợp lệ: $kv"; exit 1; }
+    case "$k" in
+      CLAUDE_EFFORT|MERGE_EFFORT) [[ "$v" =~ ^(low|medium|high|xhigh|max)$ ]] || { echo "LỖI: $k phải là low|medium|high|xhigh|max"; exit 1; } ;;
+      CODEX_EFFORT) [[ "$v" =~ ^(low|medium|high|xhigh)$ ]] || { echo "LỖI: CODEX_EFFORT phải là low|medium|high|xhigh"; exit 1; } ;;
+      CROSS_REVIEW_MODELS)
+        v="$(tr '[:upper:],' '[:lower:] ' <<<"$v" | xargs)"; n=0
+        for m in $v; do [[ "$m" =~ ^(claude|codex|gemini)$ ]] || { echo "LỖI: model không hợp lệ: $m"; exit 1; }; n=$((n + 1)); done
+        [[ "$n" -ge 2 ]] || { echo "LỖI: CROSS_REVIEW_MODELS cần ít nhất 2 model"; exit 1; } ;;
+    esac
+    v="${v//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//\$/\\\$}"; v="${v//\`/\\\`}"
+    OUT+="$k=\"$v\""$'\n'
+  done
+  mkdir -p "$(dirname "$CONFIG_FILE")"
+  BAK=""; if [[ -f "$CONFIG_FILE" ]]; then cp "$CONFIG_FILE" "$CONFIG_FILE.bak"; BAK=" (bản cũ: $CONFIG_FILE.bak)"; fi
+  printf '%s' "$OUT" > "$CONFIG_FILE"
+  echo "ĐÃ GHI $CONFIG_FILE$BAK"
+  cat "$CONFIG_FILE"
   exit 0
 fi
 
@@ -238,6 +298,7 @@ done
 mid()  { case "$1" in Claude) echo C;; Codex) echo X;; Gemini) echo G;; esac; }
 mfile() { echo "$1" | tr '[:upper:]' '[:lower:]'; }
 ACTIVE=()          # model còn chạy được
+OFF=()             # model tắt trong cấu hình (CROSS_REVIEW_MODELS)
 DROPPED=()         # "Model (bước: lý do)"
 drop() { DROPPED+=("$1 ($2)"); local a=() m; for m in "${ACTIVE[@]}"; do if [[ "$m" != "$1" ]]; then a+=("$m"); fi; done; ACTIVE=(${a[@]+"${a[@]}"}); }
 set_models() {  # cập nhật biến cho prompt theo ACTIVE
@@ -247,7 +308,7 @@ set_models() {  # cập nhật biến cho prompt theo ACTIVE
 }
 need_two() {  # need_two <bước>: dưới 2 model thì dừng
   [[ ${#ACTIVE[@]} -ge 2 ]] && return 0
-  echo "LỖI ở bước: $1 — chỉ còn ${#ACTIVE[@]} model (${ACTIVE[*]:-không có}), dừng review. Bỏ: ${DROPPED[*]:-} (log: $DIR)"; exit 1
+  echo "LỖI ở bước: $1 — chỉ còn ${#ACTIVE[@]} model (${ACTIVE[*]:-không có}), dừng review. Bỏ: ${DROPPED[*]:-}${OFF[*]:+ · Tắt trong cấu hình: ${OFF[*]}} (log: $DIR)"; exit 1
 }
 # why <log> <exit code>: đoán lý do hỏng. Chỉ đọc chỗ báo lỗi (stderr + trường lỗi trong JSON),
 # không đọc nội dung review — review về đăng nhập/quota không làm báo nhầm.
@@ -273,15 +334,19 @@ STEP="B0 kiểm tra đăng nhập"
 # ---- Kiểm tra trước khi chạy (không tốn token): model nào chưa đăng nhập thì bỏ ----
 # CLAUDE_ENV: thêm CLAUDE_CONFIG_DIR khi có CLAUDE_HOME (dùng qua `env`, chạy được dưới `timeout`)
 CLAUDE_ENV=(env); [[ -n "$CLAUDE_HOME" ]] && CLAUDE_ENV+=("CLAUDE_CONFIG_DIR=$CLAUDE_HOME")
+wanted() { [[ " $(tr '[:upper:],' '[:lower:] ' <<<"$CROSS_REVIEW_MODELS") " == *" $1 "* ]]; }
 CLAUDE_AUTH="$(command -v claude >/dev/null && "${CLAUDE_ENV[@]}" claude auth status 2>/dev/null || true)"
-if ! jq -e '.loggedIn == true' <<<"$CLAUDE_AUTH" >/dev/null 2>&1; then
+if ! wanted claude; then OFF+=(Claude)
+elif ! jq -e '.loggedIn == true' <<<"$CLAUDE_AUTH" >/dev/null 2>&1; then
   DROPPED+=("Claude (kiểm tra: chưa cài hoặc chưa đăng nhập)")
 elif [[ -n "$CLAUDE_EXPECT_EMAIL" ]] && [[ "$(jq -r '.email // ""' <<<"$CLAUDE_AUTH")" != "$CLAUDE_EXPECT_EMAIL" ]]; then
   DROPPED+=("Claude (kiểm tra: không đăng nhập đúng $CLAUDE_EXPECT_EMAIL)")
 else ACTIVE+=(Claude); fi
-if command -v codex >/dev/null && codex login status >/dev/null 2>&1; then ACTIVE+=(Codex)
+if ! wanted codex; then OFF+=(Codex)
+elif command -v codex >/dev/null && codex login status >/dev/null 2>&1; then ACTIVE+=(Codex)
 else DROPPED+=("Codex (kiểm tra: chưa đăng nhập)"); fi
-if command -v agy >/dev/null && agy models 2>/dev/null | grep -q "^$GEMINI_MODEL"; then ACTIVE+=(Gemini)
+if ! wanted gemini; then OFF+=(Gemini)
+elif command -v agy >/dev/null && agy models 2>/dev/null | grep -q "^$GEMINI_MODEL"; then ACTIVE+=(Gemini)
 else DROPPED+=("Gemini (kiểm tra: agy chưa đăng nhập hoặc không có $GEMINI_MODEL)"); fi
 need_two "kiểm tra đăng nhập"
 
@@ -412,6 +477,7 @@ FILES_OUT="merged.md, disputes.md"   # disputes.md có bảng kết luận; <mod
 summary() {
   local s="Model: ${ACTIVE[*]}"
   if [[ ${#DROPPED[@]} -gt 0 ]]; then s="$s · Bỏ/lỗi: $(IFS=';'; echo "${DROPPED[*]}")"; fi
+  if [[ ${#OFF[@]} -gt 0 ]]; then s="$s · Tắt trong cấu hình: ${OFF[*]}"; fi
   echo "$s" > "$DIR/models.md"; echo "$s"
 }
 if grep -q "KHÔNG CÓ BẤT ĐỒNG" "$DIR/disputes.md"; then

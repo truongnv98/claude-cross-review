@@ -1,15 +1,16 @@
 ---
 name: cross-review
-description: Review PR bằng 3 model — Claude, Codex, Gemini (agy) — review độc lập, gộp có ghi ai tìm, cùng recheck toàn bộ, tranh luận khi khác kết luận, rồi tổng hợp issue / root cause / solution. Dùng khi user gõ /cross-review, hoặc nói "review chéo", "cross review", "3 con review", "Claude + Codex review PR".
-argument-hint: <số PR hoặc URL> [URL PR liên quan …] [ghi chú trọng tâm]
+description: Review PR bằng 3 model — Claude, Codex, Gemini (agy) — review độc lập, gộp có ghi ai tìm, cùng recheck toàn bộ, tranh luận khi khác kết luận, rồi tổng hợp issue / root cause / solution. Dùng khi user gõ /cross-review, hoặc nói "review chéo", "cross review", "3 con review", "Claude + Codex review PR". `/cross-review --setup` (hoặc "setup lại cross-review") kiểm máy và ghi lại cấu hình model, effort.
+argument-hint: <số PR hoặc URL> [URL PR liên quan …] [ghi chú trọng tâm] | --setup
 ---
 
 # cross-review
 
-`review.sh` chạy B1–B4 bằng CLI headless, luôn với 3 model: Claude (`claude -p`),
-Codex (`codex exec`), Gemini (`agy`, mặc định `gemini-4-neon-medium`):
+`review.sh` chạy B1–B4 bằng CLI headless với các model trong `CROSS_REVIEW_MODELS` (mặc định cả 3):
+Claude (`claude -p`), Codex (`codex exec`), Gemini (`agy`, mặc định `gemini-4-neon-medium`):
 
-0. Kiểm tra đăng nhập (không tốn token): model nào chưa đăng nhập thì bỏ.
+0. Kiểm tra đăng nhập (không tốn token): model nào chưa đăng nhập thì bỏ; model không có trong
+   `CROSS_REVIEW_MODELS` thì không kiểm, không chạy.
    PR đã merge thì diff lấy theo merge commit; PR không có thay đổi → script báo lỗi.
    Nhiều PR liên quan (vd backend + frontend) → review CHUNG 1 lượt: mọi model đọc mọi PR, soi thêm chỗ nối
    giữa các PR, ra 1 danh sách lỗi chung, mỗi `file:line` có tên repo phía trước.
@@ -30,7 +31,7 @@ recheck. Bước gộp/lọc (rẻ, không tool) dùng Claude Sonnet; Claude h�
 `AGY_SETTINGS` cho sẵn lệnh đọc (account chưa có `auto` thì agy tự về mode mặc định, vẫn chạy) + `prompts/gemini-tools.md`; rỗng hoặc lệnh bị chặn → tự chạy lại
 1 lần. KHÔNG dùng `--dangerously-skip-permissions`.
 
-Prompt ở `prompts/` (tên model điền qua `{{MODELS}}`). Model, effort, timeout, thư mục cấu hình Claude
+Prompt ở `prompts/` (tên model điền qua `{{MODELS}}`). Danh sách model dùng, model, effort, timeout, thư mục cấu hình Claude
 riêng, email Claude bắt buộc: mặc định ở đầu `review.sh`, ghi đè trong
 `~/.config/cross-review/config.env` (mẫu: `config.example.env` ở gốc repo plugin).
 User muốn model khác cho lần chạy này → thêm biến trước lệnh, vd `GEMINI_MODEL=<tên>` (`agy models` để xem tên).
@@ -42,22 +43,10 @@ script báo lỗi, khi đó hỏi user đường dẫn rồi chạy lại với 
 
 ## Việc của em
 
-**Bước 0 — Cài đặt lần đầu (chỉ khi chưa có file cấu hình).** Kiểm tra
-`${CROSS_REVIEW_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/cross-review/config.env}`. Đã có → bỏ qua bước này.
-Chưa có → chạy `bash "<SKILL_DIR>/review.sh" --setup` (không tốn token), đọc báo cáo rồi:
-
-1. Dòng `THIẾU` công cụ (`gh`, `jq`, `timeout`…) hoặc `gh chưa đăng nhập` → báo user lệnh cài/đăng nhập
-   (macOS: `brew install gh jq coreutils`, `gh auth login`), dừng, chưa ghi config.
-2. `claude` / `codex` / `agy` chưa cài hoặc chưa đăng nhập → báo user lệnh đăng nhập (`codex login`, đăng
-   nhập agy, `claude` → `/login`). Còn ít nhất 2 model dùng được thì vẫn tiếp tục được; dưới 2 thì dừng.
-3. `agy không có <model>` → chọn model gemini tốt nhất trong danh sách báo cáo in ra, ưu tiên cùng dòng,
-   mức `medium` (vd `gemini-4-neon-medium`), ghi `GEMINI_MODEL`.
-4. Dòng `claude:` cho biết email đang dùng. Hỏi user đúng 1 câu: review bằng tài khoản Claude này, hay
-   một thư mục cấu hình Claude khác (vd tài khoản công ty)? Khác → ghi `CLAUDE_HOME` (+ `CLAUDE_EXPECT_EMAIL`
-   nếu user muốn khoá email), rồi chạy lại `--setup` để kiểm tài khoản đó đã đăng nhập.
-5. Ghi file cấu hình (tạo thư mục nếu chưa có), chỉ gồm các dòng khác mặc định + 1 dòng comment ngày tạo.
-   Không có gì khác mặc định thì vẫn ghi file chỉ có comment, để lần sau không chạy lại bước này.
-   Báo user 1–2 dòng: đã ghi gì, ở đâu, sửa lại thế nào. Rồi tiếp tục Bước A0.
+**Bước 0 — Setup.** Tham số là `--setup` (hoặc user nhờ setup lại / đổi model, effort của cross-review),
+hoặc chưa có `${CROSS_REVIEW_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/cross-review/config.env}` → đọc
+`<SKILL_DIR>/setup.md` và làm theo. Có `--setup` thì xong setup là dừng; chưa có config thì setup xong chạy tiếp
+Bước A0. Đã có config và không có `--setup` → bỏ qua bước này, không đọc setup.md.
 
 Model Codex / Claude mặc định không kiểm được miễn phí: nếu lần review đầu báo model đó lỗi kiểu "model
 không tồn tại / không có quyền", sửa `CODEX_MODEL` / `CLAUDE_MODEL` trong file cấu hình theo model user có.

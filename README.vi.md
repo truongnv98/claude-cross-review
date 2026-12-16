@@ -42,11 +42,16 @@ Thiếu `claude` / `codex` / `agy` thì model đó bị bỏ; cần ít nhất 2
 
 ### Cấu hình
 
-Lần đầu chạy `/cross-review`, Claude tự kiểm máy (`review.sh --setup`, không tốn token): công cụ còn thiếu,
-3 CLI đã đăng nhập chưa, model Gemini nào có. Rồi nó hỏi bạn đúng 1 câu (dùng tài khoản Claude nào) và tự
-ghi `~/.config/cross-review/config.env`. Muốn tự sửa sau đó: xem mẫu `config.example.env`.
+Lần đầu chạy `/cross-review`, hoặc bất cứ lúc nào gõ `/cross-review --setup`, Claude tự kiểm máy
+(không tốn token): công cụ còn thiếu, 3 CLI đã đăng nhập chưa, model Gemini nào có. Rồi nó đưa ra một cấu hình
+đề xuất (model dùng được, tài khoản Claude, effort), bạn Enter là nhận. Muốn đổi effort hay bỏ bớt model thì chọn
+lựa chọn khác trong cùng thẻ hỏi. Cấu hình ghi vào `~/.config/cross-review/config.env`, bản cũ giữ ở
+`config.env.bak`. Muốn tự sửa: xem mẫu `config.example.env`.
 
-Đổi được: model và effort từng bên, timeout, thư mục cấu hình Claude riêng (vd tài khoản công ty),
+Một CLI hết hạn đăng nhập (vd agy) thì chạy `/cross-review --setup` lại: model đó được tắt trong
+`CROSS_REVIEW_MODELS`, review không kiểm tra hay chờ nó nữa. Đăng nhập lại rồi setup lại để bật.
+
+Đổi được: model nào được dùng, model và effort từng bên, timeout, thư mục cấu hình Claude riêng (vd tài khoản công ty),
 email Claude bắt buộc. File này nằm trên máy bạn, không nằm trong repo.
 
 Effort mặc định để `medium` (Claude, Codex) và `gemini-4-neon-medium` cố ý, để tiết kiệm quota: mức `high`

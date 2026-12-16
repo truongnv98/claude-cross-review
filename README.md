@@ -44,12 +44,17 @@ If `claude`, `codex` or `agy` is missing, that model is skipped; at least 2 of t
 
 ### Configuration
 
-The first time you run `/cross-review`, Claude checks your machine (`review.sh --setup`, uses no tokens):
-missing tools, whether the 3 CLIs are logged in, and which Gemini models you have. It then asks you one
-question (which Claude account to review with) and writes `~/.config/cross-review/config.env`.
-To edit it later, see `config.example.env`.
+The first time you run `/cross-review`, or any time you run `/cross-review --setup`, Claude checks your
+machine (uses no tokens): missing tools, whether the 3 CLIs are logged in, and which Gemini models you have.
+It then shows one suggested setup (usable models, Claude account, effort) that you accept with Enter. To change
+effort or drop a model, pick another option in the same question. The config is written to
+`~/.config/cross-review/config.env`, and the old one is kept as `config.env.bak`. To edit it by hand, see
+`config.example.env`.
 
-You can change: model and effort for each reviewer, timeouts, a separate Claude config directory
+If one CLI's login expires (for example agy), run `/cross-review --setup` again: that model is turned off in
+`CROSS_REVIEW_MODELS`, so reviews no longer check or wait for it. Log in again and rerun setup to turn it back on.
+
+You can change: which models are used, model and effort for each reviewer, timeouts, a separate Claude config directory
 (for example a work account), and a required Claude login email. The file stays on your machine, not in the repo.
 
 Effort defaults to `medium` (Claude, Codex) and `gemini-4-neon-medium` on purpose, to save quota: `high`
